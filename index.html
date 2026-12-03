@@ -1358,9 +1358,38 @@ var DATA = window.KG_DATA || {nodes:[], links:[]};
 var VAULT = window.KG_VAULT || null;
 var REMOTE_MODE = !VAULT;
 var bootstrapPromise = null;
+var vaultFetchPromises = {};
 var FB = window.__KG_FALLBACK_CRYPTO;
 var STORAGE_KEY = "mingli_kg_saved_keys_v3";
 var CURRENT_YEAR = new Date().getFullYear();
+
+function fetchJson(url, opts, timeoutMs){
+  var ms = timeoutMs || 20000;
+  var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+  var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, ms) : null;
+  var fetchOpts = Object.assign({}, opts || {});
+  if(ctrl && !fetchOpts.signal) fetchOpts.signal = ctrl.signal;
+  return fetch(url, fetchOpts).then(function(res){
+    if(timer) clearTimeout(timer);
+    return res.json().catch(function(){ return {}; }).then(function(body){
+      if(!res.ok){
+        var e = new Error((body && body.error) || ("HTTP " + res.status));
+        e.isNetwork = true;
+        throw e;
+      }
+      return body;
+    });
+  }).catch(function(err){
+    if(timer) clearTimeout(timer);
+    if(err && err.name === "AbortError"){
+      var te = new Error("请求超时，请检查网络后重试");
+      te.isNetwork = true;
+      throw te;
+    }
+    if(err) err.isNetwork = true;
+    throw err;
+  });
+}
 
 function ensureBootstrap(){
   if(!REMOTE_MODE && VAULT) return Promise.resolve();
@@ -1368,13 +1397,7 @@ function ensureBootstrap(){
   if(!API_BASE){
     return Promise.reject(new Error("未配置云端 API 地址（KG_API_BASE）"));
   }
-  bootstrapPromise = fetch(API_BASE + "/api/bootstrap")
-    .then(function(res){
-      return res.json().catch(function(){ return {}; }).then(function(body){
-        if(!res.ok) throw new Error((body && body.error) || ("HTTP " + res.status));
-        return body;
-      });
-    })
+  bootstrapPromise = fetchJson(API_BASE + "/api/bootstrap", null, 20000)
     .then(function(body){
       DATA = body.graph || {nodes:[], links:[]};
       VAULT = body.vault || null;
@@ -1397,15 +1420,19 @@ function ensureVaultData(vid){
   var v = VAULT && VAULT.vaults && VAULT.vaults[vid];
   if(!v) return Promise.resolve(null);
   if(v.data) return Promise.resolve(v.data);
+  if(vaultFetchPromises[vid]) return vaultFetchPromises[vid];
   if(!API_BASE) return Promise.reject(new Error("未配置云端 API 地址"));
-  return fetch(API_BASE + "/api/vaults/" + encodeURIComponent(vid))
-    .then(function(res){
-      return res.json().catch(function(){ return {}; }).then(function(body){
-        if(!res.ok) throw new Error((body && body.error) || ("HTTP " + res.status));
-        v.data = body.data;
-        return v.data;
-      });
+  vaultFetchPromises[vid] = fetchJson(API_BASE + "/api/vaults/" + encodeURIComponent(vid), null, 25000)
+    .then(function(body){
+      v.data = body.data;
+      delete vaultFetchPromises[vid];
+      return v.data;
+    })
+    .catch(function(err){
+      delete vaultFetchPromises[vid];
+      throw err;
     });
+  return vaultFetchPromises[vid];
 }
 
 function preloadAllVaultData(){
@@ -1532,12 +1559,38 @@ var activeBookAlias = null;
 var activeBookTab = "overview";
 var proMode = false;
 
-function isPersonUnlocked(alias){ return !!(alias && unlockedPersons[alias]); }
-function isRelationUnlocked(relId){ return !!(relId && unlockedRelations[relId]); }
+function isPersonUnlocked(alias){ return !!(alias && (isMaster || unlockedPersons[alias])); }
+function isRelationUnlocked(relId){ return !!(relId && (isMaster || unlockedRelations[relId])); }
 function isNodeUnlocked(node){
   if(!node) return false;
   if(node.type === "relation") return isRelationUnlocked(node.id);
   return isPersonUnlocked(node.owner || node.name);
+}
+
+function findPersonVid(alias){
+  var nodes = (DATA && DATA.nodes) || [];
+  for(var i = 0; i < nodes.length; i++){
+    if(nodes[i].type === "person" && nodes[i].name === alias) return nodes[i].vid || null;
+  }
+  return null;
+}
+
+function findRelationVidsForAlias(alias){
+  var nodes = (DATA && DATA.nodes) || [];
+  var out = [];
+  for(var i = 0; i < nodes.length; i++){
+    if(nodes[i].type === "relation" && (nodes[i].members || []).indexOf(alias) >= 0 && nodes[i].vid){
+      out.push(nodes[i].vid);
+    }
+  }
+  return out;
+}
+
+function ensurePersonLoaded(alias){
+  if(unlockedPersons[alias]) return Promise.resolve(unlockedPersons[alias]);
+  var vid = findPersonVid(alias);
+  if(!vid || !unlockedDeks[vid]) return Promise.resolve(null);
+  return unlockVaultWithDek(vid, unlockedDeks[vid]);
 }
 
 function unlockVaultWithDek(vid, dekBytes){
@@ -1587,39 +1640,48 @@ function attemptUnlock(rawPassword, preferredVid){
   return ensureBootstrap().then(function(){
     return deriveKek(pw);
   }).then(function(kek){
-    // 1. Try Master keyring first
+    // 1. Try Master keyring first — instant local decrypt, lazy-fetch only the clicked person (never bulk 1.2MB upfront!)
     return decryptJson(kek, VAULT.masterWrap).then(function(masterObj){
-      var deks = masterObj.deks || {};
-      return preloadAllVaultData().then(function(){
-        var jobs = Object.keys(deks).map(function(vid){
-          return unlockVaultWithDek(vid, b64ToBytes(deks[vid]));
+      return { matched: true, masterObj: masterObj };
+    }, function(){
+      return { matched: false };
+    }).then(function(mr){
+      if(mr.matched){
+        var deks = (mr.masterObj && mr.masterObj.deks) || {};
+        Object.keys(deks).forEach(function(vid){
+          unlockedDeks[vid] = b64ToBytes(deks[vid]);
         });
-        return Promise.all(jobs).then(function(){
-          isMaster = true;
-          return {mode:"master"};
-        });
-      });
-    }).catch(function(){
-      // 2. Try target person's vault first if specified, then remaining personal vaults
+        isMaster = true;
+        if(preferredVid && unlockedDeks[preferredVid]){
+          return unlockVaultWithDek(preferredVid, unlockedDeks[preferredVid]).then(function(){
+            return {mode:"master"};
+          });
+        }
+        return {mode:"master"};
+      }
+      // 2. Try target person's vault wrap locally first, then remaining personal vault wraps
       var pVids = Object.keys(VAULT.vaults).filter(function(vid){
         return VAULT.vaults[vid].kind === "p" && VAULT.vaults[vid].wrap;
       });
       if(preferredVid && pVids.indexOf(preferredVid) > 0){
         pVids = [preferredVid].concat(pVids.filter(function(v){ return v !== preferredVid; }));
       }
-      var chain = Promise.reject(new Error("WRONG"));
+      var matchChain = Promise.reject(new Error("WRONG"));
       pVids.forEach(function(vid){
-        chain = chain.catch(function(){
+        matchChain = matchChain.catch(function(){
           return decryptBytes(kek, VAULT.vaults[vid].wrap).then(function(dek){
-            return unlockVaultWithDek(vid, dek).then(function(payload){
-              return tryAutoUnlockRelations().then(function(){
-                return {mode:"person", alias:payload.alias, vid:vid};
-              });
-            });
+            return { vid: vid, dek: dek };
           });
         });
       });
-      return chain;
+      // Once a personal wrap matched, fetch ONLY that 1 vault (do NOT swallow network errors as wrong password)
+      return matchChain.then(function(hit){
+        return unlockVaultWithDek(hit.vid, hit.dek).then(function(payload){
+          return tryAutoUnlockRelations().then(function(){
+            return {mode:"person", alias:payload.alias, vid:hit.vid};
+          });
+        });
+      });
     });
   });
 }
@@ -2451,7 +2513,30 @@ function getBookChapters(alias){
 
 function openBook(alias, tabKey){
   var p = unlockedPersons[alias];
-  if(!p) return;
+  if(!p){
+    if(isMaster){
+      activeBookAlias = alias;
+      activeBookTab = tabKey || "overview";
+      showScreen("book");
+      document.getElementById("bookTitle").textContent = alias + " · 个人命书";
+      document.getElementById("bookSubtitle").textContent = "加载中…";
+      syncBookTopbar();
+      document.getElementById("bookNav").innerHTML = "";
+      document.getElementById("bookContent").innerHTML =
+        '<div style="padding:48px 20px;text-align:center;color:var(--muted)">正在从云端按需拉取并本地解密「' + escHtml(alias) + '」的命书…</div>';
+      ensurePersonLoaded(alias).then(function(loaded){
+        if(activeBookAlias !== alias) return;
+        if(loaded) openBook(alias, activeBookTab);
+        else document.getElementById("bookContent").innerHTML =
+          '<div style="padding:48px 20px;text-align:center;color:var(--muted)">未能加载档案，请稍后重试。</div>';
+      }).catch(function(err){
+        if(activeBookAlias !== alias) return;
+        document.getElementById("bookContent").innerHTML =
+          '<div style="padding:48px 20px;text-align:center;color:var(--rose)">云端拉取失败：' + escHtml(err && err.message ? err.message : "请稍后重试") + '</div>';
+      });
+    }
+    return;
+  }
   activeBookAlias = alias;
   activeBookTab = tabKey || "overview";
 
@@ -2466,12 +2551,28 @@ function openBook(alias, tabKey){
   syncBookTopbar();
   renderBookNav();
   renderBookBody();
+
+  // In Master mode, lazily load any relation vaults involving this person in background so 合盘 nav item appears
+  if(isMaster){
+    var relVids = findRelationVidsForAlias(alias).filter(function(rv){
+      return unlockedDeks[rv] && (!VAULT.vaults[rv] || !VAULT.vaults[rv].data);
+    });
+    if(relVids.length){
+      Promise.all(relVids.map(function(rv){
+        return unlockVaultWithDek(rv, unlockedDeks[rv]).catch(function(){});
+      })).then(function(){
+        if(activeBookAlias === alias) renderBookNav();
+      });
+    }
+  }
 }
 
 function syncBookTopbar(){
   var switcher = document.getElementById("masterPersonSwitch");
   var addPartnerBtn = document.getElementById("addPartnerBtn");
-  var unlockedList = PEOPLE.filter(function(n){ return !!unlockedPersons[n]; });
+  var unlockedList = isMaster
+    ? (PEOPLE.length ? PEOPLE.slice() : ((DATA && DATA.nodes) || []).filter(function(n){ return n.type === "person"; }).map(function(n){ return n.name; }))
+    : PEOPLE.filter(function(n){ return !!unlockedPersons[n]; });
   if(!unlockedList.length) unlockedList = Object.keys(unlockedPersons);
 
   switcher.hidden = unlockedList.length < 2;
@@ -2737,7 +2838,7 @@ pwForm.addEventListener("submit", function(e){
   var pw = pwInput.value.trim();
   if(!pw){ pwErr.textContent = "请输入密匙"; return; }
   pwSubmit.disabled = true;
-  pwSubmit.textContent = "正在本地解密…";
+  pwSubmit.textContent = "正在拉取密文并解密…";
   pwErr.textContent = "";
 
   var ctx = modalCtx || {kind:"global"};
@@ -2843,10 +2944,12 @@ pwForm.addEventListener("submit", function(e){
       openDrawer(pNode);
     }
     showToast("已解锁「" + unlockedAlias + "」全部节点，可浏览详情或进入个人命书");
-  }).catch(function(){
+  }).catch(function(err){
     pwSubmit.disabled = false;
     pwSubmit.textContent = "验证并解锁";
-    pwErr.textContent = "密匙不正确，请检查大小写与连字符后重试";
+    pwErr.textContent = (err && err.isNetwork)
+      ? ("云端拉取失败：" + (err.message || "网络异常") + "，请重试")
+      : "密匙不正确，请检查大小写与连字符后重试";
     modalCard.classList.remove("shake");
     void modalCard.offsetWidth;
     modalCard.classList.add("shake");
@@ -3137,6 +3240,25 @@ function openDrawer(node){
     return;
   }
   drawerNode = node;
+  if(!decryptedPages[node.path] && isMaster && node.vid && unlockedDeks[node.vid]){
+    dTitle.textContent = node.type === "person" ? node.name + " · 总档" :
+      (node.owner ? node.owner + " · " + node.name : node.name);
+    drawerOwner = node.type === "relation" ? null : (node.owner || node.name);
+    dOpenBook.hidden = !drawerOwner;
+    dTabs.classList.remove("show");
+    dTabs.innerHTML = "";
+    drawer.classList.add("open");
+    drawer.setAttribute("aria-hidden", "false");
+    dBody.innerHTML = '<div style="padding:40px 16px;text-align:center;color:var(--muted)">正在从云端按需拉取并本地解密…</div>';
+    unlockVaultWithDek(node.vid, unlockedDeks[node.vid]).then(function(){
+      if(drawerNode && drawerNode.id === node.id) openDrawer(node);
+    }).catch(function(err){
+      if(drawerNode && drawerNode.id === node.id){
+        dBody.innerHTML = '<div style="padding:40px 16px;text-align:center;color:var(--rose)">云端拉取失败：' + escHtml(err && err.message ? err.message : "请重试") + '</div>';
+      }
+    });
+    return;
+  }
   var raw = decryptedPages[node.path] || "*未找到档案内容。*";
   var parsed = parseFrontmatter(raw);
   dTitle.textContent = node.type === "person" ? node.name + " · 总档" :
@@ -3419,7 +3541,7 @@ gateForm.addEventListener("submit", function(e){
   var pw = gateInput.value.trim();
   if(!pw){ gateErr.textContent = "请输入密匙"; return; }
   gateSubmit.disabled = true;
-  gateSubmit.textContent = "正在本地解密…";
+  gateSubmit.textContent = "正在拉取密文并解密…";
   gateErr.textContent = "";
 
   attemptUnlock(pw, null).then(function(res){
@@ -3434,10 +3556,12 @@ gateForm.addEventListener("submit", function(e){
       openBook(res.alias, "overview");
       showToast("已开启「" + res.alias + "」的个人命书");
     }
-  }).catch(function(){
+  }).catch(function(err){
     gateSubmit.disabled = false;
     gateSubmit.textContent = "开启命书";
-    gateErr.textContent = "密匙不正确，请核对大小写与连字符后重试";
+    gateErr.textContent = (err && err.isNetwork)
+      ? ("云端拉取失败：" + (err.message || "网络异常") + "，请重试")
+      : "密匙不正确，请核对大小写与连字符后重试";
     gateCard.classList.remove("shake");
     void gateCard.offsetWidth;
     gateCard.classList.add("shake");
