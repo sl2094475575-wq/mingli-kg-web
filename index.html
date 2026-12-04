@@ -457,6 +457,16 @@ select.select-ctl{padding-right:20px}
   background:var(--panel); border:1px solid var(--line); border-radius:16px;
   padding:22px 26px 28px; box-shadow:var(--shadow);
 }
+.yearly-unlock{
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+}
+.yearly-unlock input{
+  min-width:0; max-width:100%; padding:8px 10px; font:inherit; color:var(--ink);
+  background:var(--bg-soft); border:1px solid var(--line); border-radius:8px;
+}
+.yearly-unlock [role="status"]{
+  flex-basis:100%; margin:0; color:var(--ink-muted);
+}
 .prose-tip-hint{
   display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;
   font-size:12px; color:var(--ink-muted); padding:0 0 12px; margin-bottom:14px;
@@ -1552,6 +1562,7 @@ function decryptJson(keyBytes, box){
 var unlockedDeks = {};      // vid -> Uint8Array(32)
 var unlockedPersons = {};   // alias -> { alias, colorLight, colorDark, nodes, pages, structured }
 var unlockedRelations = {}; // relId -> { id, name, members, pages }
+var unlockedYearly = Object.create(null); // alias -> markdown
 var decryptedPages = {};    // path -> markdown string
 var isMaster = false;
 
@@ -1608,6 +1619,8 @@ function unlockVaultWithDek(vid, dekBytes){
         unlockedRelations[payload.id] = payload;
         var rm = payload.pages || {};
         Object.keys(rm).forEach(function(p){ decryptedPages[p] = rm[p]; });
+      } else if(payload.kind === "yearly"){
+        unlockedYearly[payload.alias] = payload.markdown;
       }
       return payload;
     });
@@ -1702,10 +1715,14 @@ function lockAll(){
   unlockedDeks = {};
   unlockedPersons = {};
   unlockedRelations = {};
+  unlockedYearly = Object.create(null);
   decryptedPages = {};
   isMaster = false;
   activeBookAlias = null;
   try { localStorage.removeItem(STORAGE_KEY); } catch(e){}
+  document.getElementById("bookContent").replaceChildren();
+  document.getElementById("drawerBody").replaceChildren();
+  hideTermPopover();
   closeDrawer();
   showScreen("gate");
   refreshUnlockUI();
@@ -2449,9 +2466,10 @@ function mountTimelineCard(hostEl, timeline){
 }
 
 /* ==================== MODE 1: PERSONAL DESTINY BOOK ==================== */
-var SUB_ORDER = ["白话总览","时期回顾","流年详批","解法","占问记录","八字盘","紫微盘","占星盘","深层机制"];
+var SUB_ORDER = ["验前事","未来概览","白话总览","时期回顾","流年详批","解法","占问记录","八字盘","紫微盘","占星盘","深层机制"];
 var CHART_SUBS = {"八字盘":true, "紫微盘":true, "占星盘":true, "深层机制":true};
 var SUB_ICON = {
+  "验前事":"⏳", "未来概览":"↗",
   "白话总览":"📖", "时期回顾":"⏳", "流年详批":"📅", "解法":"🧭", "占问记录":"☯",
   "八字盘":"柱", "紫微盘":"星", "占星盘":"☉", "深层机制":"⚙"
 };
@@ -2464,7 +2482,7 @@ function getBookChapters(alias){
   var p = unlockedPersons[alias];
   if(!p) return [];
   var hasPlain = hasPlainOverview(alias);
-  var chaps = [{key:"overview", label:"总览与解读", icon:"✦", group:"核心"}];
+  var chaps = [];
   var subs = (p.nodes || []).filter(function(n){ return n.type !== "person"; });
   subs.sort(function(a, b){
     var ia = SUB_ORDER.indexOf(a.name), ib = SUB_ORDER.indexOf(b.name);
@@ -2478,11 +2496,19 @@ function getBookChapters(alias){
       label: n.name,
       icon: SUB_ICON[n.name] || "•",
       path: n.path,
-      group: CHART_SUBS[n.name] ? "专业盘面" : "详批与建议"
+      group: CHART_SUBS[n.name] ? "专业盘面" :
+        ((n.name === "验前事" || n.name === "未来概览") ? "核心" : "详批与建议")
     };
     if(CHART_SUBS[n.name]) chartChaps.push(item);
     else chaps.push(item);
   });
+  var overview = {key:"overview", label:"总览与解读", icon:"✦", group:"核心"};
+  if(p.stagedReport){
+    var first = chaps.filter(function(ch){ return ch.group === "核心"; }).length;
+    chaps.splice(first, 0, overview, {key:"sub:流年详批", label:"流年详批", icon:"📅", group:"详批与建议"});
+  } else {
+    chaps.unshift(overview);
+  }
   if(hasPlain){
     chaps.push({
       key: "pro-main",
@@ -2526,7 +2552,7 @@ function openBook(alias, tabKey){
         '<div style="padding:48px 20px;text-align:center;color:var(--muted)">正在从云端按需拉取并本地解密「' + escHtml(alias) + '」的命书…</div>';
       ensurePersonLoaded(alias).then(function(loaded){
         if(activeBookAlias !== alias) return;
-        if(loaded) openBook(alias, activeBookTab);
+        if(loaded) openBook(alias, tabKey);
         else document.getElementById("bookContent").innerHTML =
           '<div style="padding:48px 20px;text-align:center;color:var(--muted)">未能加载档案，请稍后重试。</div>';
       }).catch(function(err){
@@ -2538,7 +2564,8 @@ function openBook(alias, tabKey){
     return;
   }
   activeBookAlias = alias;
-  activeBookTab = tabKey || "overview";
+  var hasPast = decryptedPages["人物/" + alias + "/验前事.md"];
+  activeBookTab = tabKey || (p.stagedReport && hasPast ? "sub:验前事" : "overview");
 
   showScreen("book");
   document.getElementById("bookTitle").textContent = alias + " · 个人命书";
@@ -2636,6 +2663,74 @@ function bookWikiLinkHandler(target){
   };
 }
 
+function renderYearlyChapter(container, person){
+  var card = document.createElement("section");
+  card.className = "prose-card prose";
+  container.appendChild(card);
+  var raw = unlockedYearly[person.alias];
+  if(raw){
+    renderMarkdownInto(card, parseFrontmatter(raw).body, bookWikiLinkHandler, !proMode);
+    return;
+  }
+
+  var vault = person.yearlyVid && VAULT && VAULT.vaults && VAULT.vaults[person.yearlyVid];
+  if(vault && vault.kind === "y" && isMaster && unlockedDeks[person.yearlyVid]){
+    card.innerHTML = '<h2>流年详批</h2><p style="color:var(--ink-muted)">正在从云端按需拉取并本地解密流年详批…</p>';
+    unlockVaultWithDek(person.yearlyVid, unlockedDeks[person.yearlyVid]).then(function(){
+      if(activeBookAlias === person.alias && activeBookTab === "sub:流年详批" && unlockedYearly[person.alias]){
+        renderBookBody();
+      }
+    }).catch(function(err){
+      if(activeBookAlias === person.alias && activeBookTab === "sub:流年详批"){
+        card.innerHTML = '<h2>流年详批</h2><p style="color:var(--rose)">云端拉取失败：' + escHtml(err && err.message ? err.message : "请稍后重试") + '</p>';
+      }
+    });
+    return;
+  }
+
+  card.innerHTML = '<h2>流年详批</h2><p>¥19.90 · 逐年查看事业、财务、关系走势和行动建议。</p>';
+  if(!vault || vault.kind !== "y"){
+    card.insertAdjacentHTML("beforeend", '<p>详批将在确认付款后单独生成，完成后会收到专属密钥。</p>');
+    return;
+  }
+
+  card.insertAdjacentHTML("beforeend",
+    '<form class="yearly-unlock"><label for="yearlyKey">流年详批密钥</label>' +
+    '<input id="yearlyKey" type="password" autocomplete="off" spellcheck="false" required>' +
+    '<button class="ctl" type="submit">解锁详批</button><p role="status"></p></form>');
+  var form = card.querySelector("form");
+  var input = card.querySelector("input");
+  var button = card.querySelector("button");
+  var status = card.querySelector('[role="status"]');
+  form.addEventListener("submit", async function(event){
+    event.preventDefault();
+    var password = input.value.trim();
+    if(!password){
+      status.textContent = "请输入流年详批密钥";
+      return;
+    }
+    button.disabled = true;
+    status.textContent = "正在拉取密文并解锁…";
+    try {
+      var kek = await deriveKek(password);
+      var dek = await decryptBytes(kek, vault.wrap);
+      var encData = await ensureVaultData(person.yearlyVid);
+      if(!encData) throw new Error("EMPTY");
+      var payload = await decryptJson(dek, encData);
+      if(payload.kind !== "yearly" || payload.alias !== person.alias) throw new Error("WRONG");
+      if(unlockedPersons[person.alias] !== person) return;
+      unlockedYearly[person.alias] = payload.markdown;
+      input.value = "";
+      if(activeBookAlias === person.alias && activeBookTab === "sub:流年详批") renderBookBody();
+    } catch(e){
+      status.textContent = (e && e.isNetwork)
+        ? ("云端拉取失败：" + (e.message || "网络异常") + "，请重试")
+        : "密钥不正确，请检查后重试";
+      button.disabled = false;
+    }
+  });
+}
+
 function renderBookBody(){
   hideTermPopover();
   var container = document.getElementById("bookContent");
@@ -2649,7 +2744,9 @@ function renderBookBody(){
   var plainRaw = decryptedPages["人物/" + activeBookAlias + "/白话总览.md"] || "";
   var foldTables = !proMode;
 
-  if(activeBookTab === "overview"){
+  if(p.stagedReport && activeBookTab === "sub:流年详批"){
+    renderYearlyChapter(container, p);
+  } else if(activeBookTab === "overview"){
     // 1. Hero Summary Card
     var heroWrap = document.createElement("div");
     heroWrap.innerHTML = buildHeroCard(activeBookAlias, mainParsed.meta);
@@ -2738,6 +2835,14 @@ function renderBookBody(){
     proseCard.className = "prose-card prose";
     renderMarkdownInto(proseCard, parsed.body, bookWikiLinkHandler, foldTables);
     container.appendChild(proseCard);
+    if(p.stagedReport && activeBookTab === "sub:验前事"){
+      var next = document.createElement("button");
+      next.className = "ctl";
+      next.type = "button";
+      next.textContent = "查看未来概览 →";
+      next.addEventListener("click", bookWikiLinkHandler("未来概览"));
+      proseCard.appendChild(next);
+    }
   }
 
   document.getElementById("bookMain").scrollTop = 0;
@@ -2753,7 +2858,7 @@ document.getElementById("densityBtn").addEventListener("click", function(){
 });
 document.getElementById("backToGraphBtn").addEventListener("click", function(){ openGraphMode(); });
 document.getElementById("masterPersonSwitch").addEventListener("change", function(){
-  if(this.value) openBook(this.value, "overview");
+  if(this.value) openBook(this.value);
 });
 document.getElementById("bookLockBtn").addEventListener("click", function(){
   if(confirm("确定锁定全部档案并清除本机记忆的密匙吗？")) lockAll();
@@ -2854,6 +2959,7 @@ pwForm.addEventListener("submit", function(e){
       closeModal();
       syncBookTopbar();
       renderBookNav();
+      renderBookBody();
       var afterRels = Object.keys(unlockedRelations).length;
       if(res.mode === "master"){
         showToast("总密匙验证通过，已解锁全部人物与合盘");
@@ -2870,7 +2976,7 @@ pwForm.addEventListener("submit", function(e){
       closeModal();
       showToast("总密匙验证通过，已解锁全部 " + PEOPLE.length + " 位人物与合盘");
       if(ctx.kind === "book" && ctx.alias){
-        openBook(ctx.alias, "overview");
+        openBook(ctx.alias);
       } else if(ctx.kind === "node" && ctx.node){
         if(ctx.node.type === "person") expanded[ctx.node.name] = true;
         else if(ctx.node.owner) expanded[ctx.node.owner] = true;
@@ -2888,7 +2994,7 @@ pwForm.addEventListener("submit", function(e){
     if(ctx.kind === "book" && ctx.alias){
       if(unlockedAlias === ctx.alias){
         closeModal();
-        openBook(ctx.alias, "overview");
+        openBook(ctx.alias);
         showToast("已解锁「" + ctx.alias + "」的个人命书");
       } else {
         pwSubmit.disabled = false;
@@ -3228,7 +3334,7 @@ dWide.addEventListener("click", function(){
 dOpenBook.addEventListener("click", function(){
   if(drawerOwner && isPersonUnlocked(drawerOwner)){
     var tabKey = (drawerNode && drawerNode.type !== "person" && drawerNode.type !== "relation")
-      ? ("sub:" + drawerNode.name) : "overview";
+      ? ("sub:" + drawerNode.name) : null;
     closeDrawer();
     openBook(drawerOwner, tabKey);
   }
@@ -3312,7 +3418,7 @@ function openDrawer(node){
       '<button type="button" class="mini-btn">📖 打开个人命书</button>';
     banner.querySelector("button").addEventListener("click", function(){
       closeDrawer();
-      openBook(node.name, "overview");
+      openBook(node.name);
     });
     dBody.appendChild(banner);
   } else if(node.name === "时期回顾" && structured && structured.timeline && structured.timeline.length){
@@ -3396,7 +3502,7 @@ function renderTable(){
     b.addEventListener("click", function(){
       var alias = b.dataset.book;
       if(isPersonUnlocked(alias)){
-        openBook(alias, "overview");
+        openBook(alias);
       } else {
         var pn = byId["人物/" + alias];
         openUnlockModal({kind:"book", alias:alias, preferredVid:pn ? pn.vid : null});
@@ -3553,7 +3659,7 @@ gateForm.addEventListener("submit", function(e){
       openGraphMode();
       showToast("总密匙验证通过，已开启全局实测图谱");
     } else {
-      openBook(res.alias, "overview");
+      openBook(res.alias);
       showToast("已开启「" + res.alias + "」的个人命书");
     }
   }).catch(function(err){
@@ -3908,7 +4014,7 @@ try { window.history.replaceState({mode:"gate"}, "", "#gate"); } catch(e){}
           try { localStorage.setItem(STORAGE_KEY, JSON.stringify(rec)); } catch(e){}
         }
         refreshUnlockUI();
-        if(firstAlias) openBook(firstAlias, "overview");
+        if(firstAlias) openBook(firstAlias);
       });
     } catch(e){}
   }).catch(function(err){
