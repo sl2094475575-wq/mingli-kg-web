@@ -705,6 +705,11 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
   font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:14.5px; font-weight:700;
   color:var(--ink); letter-spacing:.5px; flex:1;
 }
+.receipt-summary{
+  margin-top:9px; padding:8px 10px; border-radius:8px;
+  background:var(--panel); border:1px solid var(--line);
+  font-size:12.5px; color:var(--ink); line-height:1.55; word-break:break-all;
+}
 .receipt-tip{font-size:12.5px; color:var(--ink-soft); line-height:1.6; margin:10px 0 12px}
 .receipt-actions{display:flex; gap:8px; justify-content:flex-end}
 .track-form{display:flex; gap:8px; margin-bottom:8px}
@@ -983,26 +988,26 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
         <div class="sf-grid3">
           <div class="sf-field">
             <label for="sfYear">出生年 <span class="sf-req">*</span></label>
-            <input id="sfYear" type="number" min="1900" max="2035" placeholder="如 1995" required>
+            <input id="sfYear" type="text" inputmode="numeric" maxlength="4" placeholder="如 1995" required>
           </div>
           <div class="sf-field">
             <label for="sfMonth">月 <span class="sf-req">*</span></label>
-            <input id="sfMonth" type="number" min="1" max="12" placeholder="1-12" required>
+            <input id="sfMonth" type="text" inputmode="numeric" maxlength="2" placeholder="1-12" required>
           </div>
           <div class="sf-field">
             <label for="sfDay">日 <span class="sf-req">*</span></label>
-            <input id="sfDay" type="number" min="1" max="31" placeholder="1-31" required>
+            <input id="sfDay" type="text" inputmode="numeric" maxlength="2" placeholder="1-31" required>
           </div>
         </div>
 
         <div class="sf-grid3 sf-time-row">
           <div class="sf-field">
             <label for="sfHour">出生时（0-23）<span class="sf-req" id="sfHourReq">*</span></label>
-            <input id="sfHour" type="number" min="0" max="23" placeholder="如 14" required>
+            <input id="sfHour" type="text" inputmode="numeric" maxlength="2" placeholder="如 14" required>
           </div>
           <div class="sf-field">
             <label for="sfMinute">分（0-59）</label>
-            <input id="sfMinute" type="number" min="0" max="59" value="0" placeholder="0">
+            <input id="sfMinute" type="text" inputmode="numeric" maxlength="2" value="0" placeholder="0">
           </div>
           <div class="sf-field sf-unknown-wrap">
             <label>&nbsp;</label>
@@ -1044,7 +1049,8 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
           <code id="receiptIdText"></code>
           <button type="button" class="ctl" id="copyReceiptBtn">复制单号</button>
         </div>
-        <p class="receipt-tip">已自动保存在本机浏览器。你可以在「查询进度」标签页随时查看状态；排盘完成后，专属解锁密匙会手动发给你。</p>
+        <div id="receiptSummary" class="receipt-summary" hidden></div>
+        <p class="receipt-tip">已自动保存在本机浏览器。请核对上方录入的生辰信息，如有误请告知站主修正；排盘完成后，专属解锁密匙会手动发给你。</p>
         <div class="receipt-actions">
           <button type="button" class="ctl" id="goTrackAfterSubmitBtn">查看进度</button>
           <button type="button" class="ctl" id="submitAnotherBtn">再提交一位</button>
@@ -3820,6 +3826,18 @@ if(sfHourUnknown){
   });
 }
 
+function parseStrictInt(raw){
+  var s = String(raw == null ? "" : raw)
+    .replace(/[０-９]/g, function(ch){ return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+    .trim();
+  if(!/^\d+$/.test(s)) return NaN;
+  return parseInt(s, 10);
+}
+
+function fmtPad2(n){ return n < 10 ? "0" + n : String(n); }
+
+var receiptSummaryEl = document.getElementById("receiptSummary");
+
 if(birthSubmitForm){
   birthSubmitForm.addEventListener("submit", function(e){
     e.preventDefault();
@@ -3830,18 +3848,51 @@ if(birthSubmitForm){
     }
     var calEl = document.querySelector('input[name="sfCal"]:checked');
     var genEl = document.querySelector('input[name="sfGender"]:checked');
-    var hourUnk = !!(sfHourUnknown && sfHourUnknown.checked) || !(sfHour && sfHour.value !== "");
+    var calType = calEl ? calEl.value : "solar";
+    var hourRaw = sfHour ? String(sfHour.value || "").trim() : "";
+    var hourUnk = !!(sfHourUnknown && sfHourUnknown.checked) || hourRaw === "";
+    var yearNum = parseStrictInt(document.getElementById("sfYear").value);
+    var monthNum = parseStrictInt(document.getElementById("sfMonth").value);
+    var dayNum = parseStrictInt(document.getElementById("sfDay").value);
+    var maxDay = calType === "lunar" ? 30 : 31;
+    if(!isFinite(yearNum) || yearNum < 1900 || yearNum > 2035){
+      if(submitErr) submitErr.textContent = "请填写正确的 4 位出生年份（1900–2035）";
+      return;
+    }
+    if(!isFinite(monthNum) || monthNum < 1 || monthNum > 12){
+      if(submitErr) submitErr.textContent = "请填写正确的出生月份（1–12）";
+      return;
+    }
+    if(!isFinite(dayNum) || dayNum < 1 || dayNum > maxDay){
+      if(submitErr) submitErr.textContent = "请填写正确的出生日期（1–" + maxDay + "）";
+      return;
+    }
+    var hourNum = null;
+    var minNum = 0;
+    if(!hourUnk){
+      hourNum = parseStrictInt(hourRaw);
+      var minRaw = sfMinute ? String(sfMinute.value || "").trim() : "";
+      minNum = minRaw === "" ? 0 : parseStrictInt(minRaw);
+      if(!isFinite(hourNum) || hourNum < 0 || hourNum > 23){
+        if(submitErr) submitErr.textContent = "请填写正确的出生小时（0–23），不确定请勾选「时辰未知」";
+        return;
+      }
+      if(!isFinite(minNum) || minNum < 0 || minNum > 59){
+        if(submitErr) submitErr.textContent = "请填写正确的出生分钟（0–59）";
+        return;
+      }
+    }
     var payload = {
       alias: (document.getElementById("sfAlias").value || "").trim(),
       gender: genEl ? genEl.value : "男",
-      calendar_type: calEl ? calEl.value : "solar",
+      calendar_type: calType,
       is_leap_month: !!(sfLeap && sfLeap.checked),
-      birth_year: Number(document.getElementById("sfYear").value),
-      birth_month: Number(document.getElementById("sfMonth").value),
-      birth_day: Number(document.getElementById("sfDay").value),
+      birth_year: yearNum,
+      birth_month: monthNum,
+      birth_day: dayNum,
       hour_unknown: hourUnk,
-      birth_hour: hourUnk ? null : Number(sfHour.value),
-      birth_minute: hourUnk ? 0 : Number((sfMinute && sfMinute.value) || 0),
+      birth_hour: hourNum,
+      birth_minute: minNum,
       birth_place: (document.getElementById("sfPlace").value || "").trim(),
       focus_question: (document.getElementById("sfFocus").value || "").trim(),
       contact: (document.getElementById("sfContact").value || "").trim(),
@@ -3871,6 +3922,19 @@ if(birthSubmitForm){
         var rid = r.data.id;
         saveReceiptLocal(rid, r.data.alias || payload.alias);
         if(receiptIdText) receiptIdText.textContent = rid;
+        if(receiptSummaryEl){
+          var calText = payload.calendar_type === "lunar"
+            ? ("农历" + (payload.is_leap_month ? "闰" : ""))
+            : "公历";
+          var timeText = payload.hour_unknown
+            ? "时辰未知"
+            : (fmtPad2(payload.birth_hour) + ":" + fmtPad2(payload.birth_minute));
+          receiptSummaryEl.textContent =
+            "已录入：" + payload.alias + "（" + payload.gender + "）· " +
+            calText + " " + payload.birth_year + "-" + fmtPad2(payload.birth_month) + "-" + fmtPad2(payload.birth_day) +
+            " " + timeText + " · " + payload.birth_place;
+          receiptSummaryEl.hidden = false;
+        }
         birthSubmitForm.hidden = true;
         if(submitReceiptBox) submitReceiptBox.hidden = false;
         showToast("已提交预约，回执单号：" + rid);
@@ -3913,6 +3977,7 @@ if(submitAnotherBtn){
     if(sfLeapWrap) sfLeapWrap.hidden = true;
     syncHourUnknownUI(false);
     if(submitReceiptBox) submitReceiptBox.hidden = true;
+    if(receiptSummaryEl){ receiptSummaryEl.textContent = ""; receiptSummaryEl.hidden = true; }
     if(submitErr) submitErr.textContent = "";
   });
 }
