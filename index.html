@@ -729,6 +729,28 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
 .status-pill.done{background:var(--ok-soft); color:var(--ok)}
 .status-pill.rejected{background:var(--danger-soft); color:var(--danger)}
 .track-meta{font-size:12px; color:var(--ink-soft); line-height:1.65}
+.claim-box{
+  margin-top:12px; padding-top:12px; border-top:1px dashed var(--line);
+}
+.claim-title{font-size:12.5px; font-weight:600; color:var(--ink); margin-bottom:7px}
+.claim-form{display:flex; gap:8px; align-items:center}
+.claim-form input{flex:1; height:36px; font-size:13px}
+.claim-btn{width:auto !important; height:36px !important; padding:0 14px; font-size:13px; flex-shrink:0}
+.claim-err{font-size:12px; color:var(--danger); margin-top:6px; min-height:16px}
+.claim-key-card{
+  margin-top:10px; background:var(--ok-soft); border:1px solid var(--ok);
+  border-radius:10px; padding:12px 14px;
+}
+.claim-key-label{font-size:11.5px; color:var(--ok); font-weight:600; margin-bottom:4px}
+.claim-key-code{
+  font-family:ui-monospace,"SF Mono",Menlo,monospace; font-size:16px; font-weight:700;
+  color:var(--ink); letter-spacing:.6px; word-break:break-all; margin-bottom:10px;
+}
+.claim-actions{display:flex; gap:8px; flex-wrap:wrap}
+.claim-email-note{
+  margin-top:8px; padding:7px 10px; border-radius:8px; font-size:12px;
+  background:var(--ok-soft); color:var(--ok); line-height:1.5;
+}
 .recent-wrap{margin-top:12px; padding-top:10px; border-top:1px solid var(--line)}
 .recent-title{font-size:12px; color:var(--ink-muted); margin-bottom:6px}
 .recent-list{display:flex; flex-wrap:wrap; gap:6px}
@@ -950,12 +972,12 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
 
     <div class="submit-tabs" role="tablist">
       <button type="button" class="submit-tab active" id="tabBtnNew" data-stab="new" role="tab" aria-selected="true">提交生辰</button>
-      <button type="button" class="submit-tab" id="tabBtnTrack" data-stab="track" role="tab" aria-selected="false">查询进度</button>
+      <button type="button" class="submit-tab" id="tabBtnTrack" data-stab="track" role="tab" aria-selected="false">查询进度 / 领命书</button>
     </div>
 
     <!-- TAB 1: NEW SUBMISSION -->
     <div id="submitPaneNew">
-      <p class="modal-desc" id="submitModalDesc">填写生辰信息后将进入待排盘队列；排盘完成后，专属解锁密匙将由本人手动发给你。请使用代称，勿填真实姓名或证件号。</p>
+      <p class="modal-desc" id="submitModalDesc">填写生辰信息后将进入待排盘队列；填邮箱可在排完后<strong>自动收到密匙</strong>，设取件口令可在「查询进度 / 领命书」里<strong>自助一键领取</strong>。请使用代称，勿填真实姓名或证件号。</p>
       <form id="birthSubmitForm" autocomplete="off">
         <div class="sf-grid2">
           <div class="sf-field">
@@ -1030,9 +1052,20 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
           <textarea id="sfFocus" rows="2" maxlength="400" placeholder="如：近两年事业转型、感情节奏、或某件拿不准的事"></textarea>
         </div>
 
+        <div class="sf-grid2">
+          <div class="sf-field">
+            <label for="sfEmail">接收密匙的邮箱（选填，排完自动发信）</label>
+            <input id="sfEmail" type="email" maxlength="120" placeholder="如：123456@qq.com">
+          </div>
+          <div class="sf-field">
+            <label for="sfClaimCode">自助取件口令（推荐，4~20 字）</label>
+            <input id="sfClaimCode" type="text" maxlength="20" placeholder="如：6 位数字，排完凭单号直接领密匙">
+          </div>
+        </div>
+
         <div class="sf-field">
-          <label for="sfContact">接收密匙的联系方式/称呼（选填，仅排盘者可见）</label>
-          <input id="sfContact" type="text" maxlength="80" placeholder="如：微信昵称 XXX（方便排完后手动发密匙）">
+          <label for="sfContact">其他联系方式 / 称呼（选填，仅排盘者可见）</label>
+          <input id="sfContact" type="text" maxlength="80" placeholder="如：微信昵称 XXX（可留空）">
         </div>
 
         <!-- 防机器人蜜罐字段，正常用户不可见 -->
@@ -1050,7 +1083,7 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
           <button type="button" class="ctl" id="copyReceiptBtn">复制单号</button>
         </div>
         <div id="receiptSummary" class="receipt-summary" hidden></div>
-        <p class="receipt-tip">已自动保存在本机浏览器。请核对上方录入的生辰信息，如有误请告知站主修正；排盘完成后，专属解锁密匙会手动发给你。</p>
+        <p class="receipt-tip" id="receiptTipText">已自动保存在本机浏览器。请核对上方录入的生辰信息，排盘完成后将自动发信至预留邮箱，或凭单号与取件口令在「查询进度 / 领命书」自助领取。</p>
         <div class="receipt-actions">
           <button type="button" class="ctl" id="goTrackAfterSubmitBtn">查看进度</button>
           <button type="button" class="ctl" id="submitAnotherBtn">再提交一位</button>
@@ -1060,7 +1093,7 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
 
     <!-- TAB 2: TRACK STATUS -->
     <div id="submitPaneTrack" hidden>
-      <p class="modal-desc">输入回执单号查询排盘状态（为保护隐私，仅展示代称与当前状态）。</p>
+      <p class="modal-desc">输入回执单号查询排盘状态；排盘上线后，凭预约时设置的取件口令可直接领取专属密匙并一键开启命书。</p>
       <form id="trackForm" class="track-form" autocomplete="off">
         <input id="trackInput" type="text" placeholder="如 ML-261203-7K9P" spellcheck="false" required>
         <button type="submit" id="trackSubmitBtn" class="btn-primary track-btn">查询</button>
@@ -1073,7 +1106,7 @@ details.tech-fold .tbl-wrap{background:var(--panel); margin:6px 0 10px}
       </div>
     </div>
 
-    <div class="modal-foot">单 IP 防刷限流 · 排盘由本人亲自核验与沉淀，密匙不经公开接口下发</div>
+    <div class="modal-foot">单 IP 防刷限流 · 邮箱不公开，取件口令经加盐哈希保护且防暴力试探</div>
   </div>
 </div>
 
@@ -3713,8 +3746,8 @@ var recentReceiptsList = document.getElementById("recentReceiptsList");
 
 var STATUS_META = {
   pending:    { label: "待排盘",   desc: "已进入排盘队列，等待本人安排排测。" },
-  processing: { label: "排盘中",   desc: "正在深度排测与核验盘面，完成后会手动发给你专属密匙。" },
-  done:       { label: "已上线",   desc: "命书已完成并加密上线，凭收到的专属密匙在首页即可开启。" },
+  processing: { label: "排盘中",   desc: "正在深度排测与核验盘面，完成后将自动发信或开放自助领取。" },
+  done:       { label: "已上线",   desc: "命书已完成并加密上线，可凭预留邮箱或自助取件口令获取专属密匙。" },
   rejected:   { label: "未受理",   desc: "该记录暂未受理或信息不完整，可补充后重新提交。" },
 };
 
@@ -3882,6 +3915,18 @@ if(birthSubmitForm){
         return;
       }
     }
+    var sfEmailEl = document.getElementById("sfEmail");
+    var sfClaimEl = document.getElementById("sfClaimCode");
+    var emailVal = sfEmailEl ? (sfEmailEl.value || "").trim() : "";
+    var claimVal = sfClaimEl ? (sfClaimEl.value || "").trim() : "";
+    if(emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailVal)){
+      if(submitErr) submitErr.textContent = "邮箱格式不正确，请核对后重试（如 123456@qq.com）";
+      return;
+    }
+    if(claimVal && (claimVal.length < 4 || claimVal.length > 20)){
+      if(submitErr) submitErr.textContent = "自助取件口令需为 4~20 个字符";
+      return;
+    }
     var payload = {
       alias: (document.getElementById("sfAlias").value || "").trim(),
       gender: genEl ? genEl.value : "男",
@@ -3895,6 +3940,8 @@ if(birthSubmitForm){
       birth_minute: minNum,
       birth_place: (document.getElementById("sfPlace").value || "").trim(),
       focus_question: (document.getElementById("sfFocus").value || "").trim(),
+      email: emailVal,
+      claim_code: claimVal,
       contact: (document.getElementById("sfContact").value || "").trim(),
       website: (document.getElementById("sfWebsite").value || "").trim(),
     };
@@ -3934,6 +3981,17 @@ if(birthSubmitForm){
             calText + " " + payload.birth_year + "-" + fmtPad2(payload.birth_month) + "-" + fmtPad2(payload.birth_day) +
             " " + timeText + " · " + payload.birth_place;
           receiptSummaryEl.hidden = false;
+        }
+        var tipEl = document.getElementById("receiptTipText");
+        if(tipEl){
+          var modes = [];
+          if(r.data.has_email) modes.push("排完后自动发信至预留邮箱");
+          if(r.data.has_claim_code) modes.push("排完后点「查询进度 / 领命书」输入取件口令自助领取并一键解锁");
+          if(modes.length){
+            tipEl.textContent = "单号已保存在本机浏览器。交付方式：" + modes.join("，或") + "。";
+          } else {
+            tipEl.textContent = "单号已保存在本机浏览器。你未填写邮箱或取件口令，排完后请凭此单号联系站主领取专属密匙。";
+          }
         }
         birthSubmitForm.hidden = true;
         if(submitReceiptBox) submitReceiptBox.hidden = false;
@@ -4018,6 +4076,25 @@ function queryReceiptStatus(rawId){
       }
       var d = r.data;
       var meta = STATUS_META[d.status] || { label: d.status, desc: "" };
+      var emailBanner = "";
+      if(d.status === "done" && d.email_sent){
+        emailBanner = '<div class="claim-email-note">✓ 专属密匙已自动发送至你预留的邮箱（如未收到请检查垃圾箱）。</div>';
+      }
+      var claimHtml = "";
+      if(d.status === "done" && d.has_claim_code && d.has_delivery_key){
+        claimHtml =
+          '<div class="claim-box">' +
+            '<div class="claim-title">🔑 自助领取专属密匙</div>' +
+            '<form id="claimKeyForm" class="claim-form" autocomplete="off">' +
+              '<input id="claimCodeInput" type="password" maxlength="20" placeholder="输入预约时设置的取件口令" required>' +
+              '<button type="submit" id="claimSubmitBtn" class="btn-primary claim-btn">领取密匙</button>' +
+            '</form>' +
+            '<div id="claimErr" class="claim-err" role="alert"></div>' +
+            '<div id="claimKeyOutput" hidden></div>' +
+          '</div>';
+      } else if(d.status === "done" && !d.has_claim_code && !d.email_sent){
+        claimHtml = '<div class="claim-box"><div class="track-meta">该预约提交时未设置自助取件口令与邮箱，请凭回执单号联系站主领取专属密匙。</div></div>';
+      }
       trackResult.innerHTML =
         '<div class="track-head">' +
           '<span class="track-alias">' + escHtml(d.alias) + ' <small style="font-weight:400;color:var(--ink-muted)">(' + escHtml(d.id) + ')</small></span>' +
@@ -4028,8 +4105,97 @@ function queryReceiptStatus(rawId){
           '<div style="margin-top:4px;color:var(--ink-muted)">提交时间：' + escHtml(fmtLocalTime(d.created_at)) +
           (d.updated_at && d.updated_at !== d.created_at ? ' · 更新：' + escHtml(fmtLocalTime(d.updated_at)) : '') +
           '</div>' +
-        '</div>';
+        '</div>' +
+        emailBanner +
+        claimHtml;
       trackResult.hidden = false;
+
+      var claimForm = document.getElementById("claimKeyForm");
+      if(claimForm){
+        claimForm.addEventListener("submit", function(ev){
+          ev.preventDefault();
+          var codeInput = document.getElementById("claimCodeInput");
+          var claimBtn = document.getElementById("claimSubmitBtn");
+          var claimErr = document.getElementById("claimErr");
+          var claimOut = document.getElementById("claimKeyOutput");
+          var codeVal = codeInput ? String(codeInput.value || "").trim() : "";
+          if(claimErr) claimErr.textContent = "";
+          if(!codeVal){
+            if(claimErr) claimErr.textContent = "请输入取件口令";
+            return;
+          }
+          if(claimBtn){ claimBtn.disabled = true; claimBtn.textContent = "验证中…"; }
+          fetch(API_BASE + "/api/submissions/" + encodeURIComponent(d.id) + "/claim", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ claim_code: codeVal }),
+          })
+            .then(function(res){
+              return res.json().catch(function(){ return {}; }).then(function(data){
+                return { ok: res.ok, status: res.status, data: data };
+              });
+            })
+            .then(function(cr){
+              if(claimBtn){ claimBtn.disabled = false; claimBtn.textContent = "领取密匙"; }
+              if(!cr.ok){
+                if(claimErr) claimErr.textContent = (cr.data && cr.data.error) || ("领取失败（HTTP " + cr.status + "）");
+                return;
+              }
+              var keyStr = cr.data.delivery_key || "";
+              claimForm.hidden = true;
+              if(claimOut){
+                claimOut.innerHTML =
+                  '<div class="claim-key-card">' +
+                    '<div class="claim-key-label">✓ 口令验证通过 · 你的专属密匙</div>' +
+                    '<div class="claim-key-code" id="claimedKeyText">' + escHtml(keyStr) + '</div>' +
+                    '<div class="claim-actions">' +
+                      '<button type="button" class="btn-primary claim-btn" id="claimAutoUnlockBtn">一键开启命书</button>' +
+                      '<button type="button" class="ctl" id="claimCopyKeyBtn">复制密匙</button>' +
+                    '</div>' +
+                  '</div>';
+                claimOut.hidden = false;
+                var copyBtn = document.getElementById("claimCopyKeyBtn");
+                if(copyBtn){
+                  copyBtn.addEventListener("click", function(){
+                    if(navigator.clipboard && navigator.clipboard.writeText){
+                      navigator.clipboard.writeText(keyStr).then(function(){ showToast("已复制专属密匙"); }).catch(function(){ showToast("请长按上方密匙手动复制"); });
+                    } else {
+                      showToast("请长按上方密匙手动复制");
+                    }
+                  });
+                }
+                var unlockBtn = document.getElementById("claimAutoUnlockBtn");
+                if(unlockBtn){
+                  unlockBtn.addEventListener("click", function(){
+                    unlockBtn.disabled = true;
+                    unlockBtn.textContent = "正在开启…";
+                    attemptUnlock(keyStr, null).then(function(ures){
+                      if(gateRemember && gateRemember.checked) saveKeyLocal(ures.mode, keyStr);
+                      else saveKeyLocal(ures.mode, keyStr);
+                      refreshUnlockUI();
+                      closeSubmitModal();
+                      if(ures.mode === "master"){
+                        openGraphMode();
+                        showToast("总密匙验证通过，已开启全局实测图谱");
+                      } else {
+                        openBook(ures.alias);
+                        showToast("已开启「" + ures.alias + "」的个人命书");
+                      }
+                    }).catch(function(uerr){
+                      unlockBtn.disabled = false;
+                      unlockBtn.textContent = "一键开启命书";
+                      if(claimErr) claimErr.textContent = "自动解锁失败，请复制上方密匙回首页手动输入：" + (uerr && uerr.message ? uerr.message : "");
+                    });
+                  });
+                }
+              }
+            })
+            .catch(function(){
+              if(claimBtn){ claimBtn.disabled = false; claimBtn.textContent = "领取密匙"; }
+              if(claimErr) claimErr.textContent = "网络请求失败，请稍后重试";
+            });
+        });
+      }
     })
     .catch(function(){
       if(trackSubmitBtn){ trackSubmitBtn.disabled = false; trackSubmitBtn.textContent = "查询"; }
